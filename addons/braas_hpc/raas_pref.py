@@ -1174,6 +1174,30 @@ def preferences() -> RaasPreferences:
     return ctx_preferences().addons[ADDON_NAME].preferences
 
 
+def get_active_preset(context):
+    """Returns the selected cluster preset, or None if the selection is not valid.
+
+    The index is stored in the .blend file while the presets are stored in the user
+    preferences, so a file from another user can point to a preset that does not exist.
+    """
+    presets = preferences().cluster_presets
+    index = context.scene.raas_cluster_presets_index
+
+    if 0 <= index < len(presets):
+        return presets[index]
+
+    return None
+
+
+def require_active_preset(context):
+    """Same as get_active_preset, but raises an error if no valid preset is selected."""
+    preset = get_active_preset(context)
+    if preset is None:
+        raise RuntimeError('No valid cluster preset is selected.')
+
+    return preset
+
+
 class RaasAuthValidate(async_loop.AsyncModalOperatorMixin, Operator):
     bl_idname = 'raas_auth.validate'
     bl_label = 'Validate'

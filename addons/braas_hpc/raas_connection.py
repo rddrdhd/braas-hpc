@@ -118,8 +118,8 @@ def get_project_group(context):
     pref = raas_pref.preferences()
     project_group = pref.raas_project_group
     if len(project_group) == 0:
-        if context.scene.raas_cluster_presets_index > -1 and len(pref.cluster_presets) > 0:
-            preset = pref.cluster_presets[context.scene.raas_cluster_presets_index]
+        preset = raas_pref.get_active_preset(context)
+        if preset is not None:
             project_group = preset.raas_da_username
 
     if len(project_group) == 0:
@@ -1625,8 +1625,7 @@ async def end_transfer_files(context, fileTransfer, job_id: int, token: str) -> 
 async def transfer_files(context, fileTransfer, job_local_dir: str, job_remote_dir: str, job_id: int, token: str, to_cluster) -> None:
     """Transfer files."""
 
-    prefs = raas_pref.preferences()
-    preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+    preset = raas_pref.require_active_preset(bpy.context)
 
     # serverHostname = raas_config.GetDAServer(context)
     serverHostname = context.scene.raas_config_functions.call_get_da_server(context)

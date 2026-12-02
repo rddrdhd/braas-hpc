@@ -105,9 +105,14 @@ class RAAS_PT_simplify(RaasButtonsPanel, Panel):
         # check values
         pref = raas_pref.preferences()
 
-        if context.scene.raas_cluster_presets_index > -1 and len(pref.cluster_presets) > 0:
-            preset = pref.cluster_presets[context.scene.raas_cluster_presets_index]
+        preset = raas_pref.get_active_preset(context)
 
+        if preset is None:
+            if len(pref.cluster_presets) < 1:
+                box.label(text='BRaaS-HPC is not set in preferences', icon='ERROR')
+            else:
+                box.label(text='Select a cluster preset', icon='ERROR')
+        else:
             if preset.raas_ssh_library == 'ASYNCSSH' or preset.raas_ssh_library == 'PARAMIKO':
                     if len(preset.raas_da_username) == 0 \
                         or not pref.raas_scripts_installed or len(pref.cluster_presets) < 1:
@@ -130,10 +135,15 @@ class AuthenticatedRaasOperatorMixin:
         from . import raas_pref
 
         addon_prefs = raas_pref.preferences()
-        if context.scene.raas_cluster_presets_index > -1 and len(addon_prefs.cluster_presets) > 0:
-            preset = addon_prefs.cluster_presets[context.scene.raas_cluster_presets_index]
-            if not addon_prefs.check_valid_settings(preset):
-                return False        
+        preset = raas_pref.get_active_preset(context)
+        if preset is None:
+            self.report({'ERROR'}, 'Select a cluster preset.')
+            context.window_manager.raas_status = "ERROR"
+            context.window_manager.raas_status_txt = "There is an error! Check Info Editor!"
+            return False
+
+        if not addon_prefs.check_valid_settings(preset):
+            return False
 
         self.token = 'direct'
         return True
@@ -498,6 +508,11 @@ async def submit_job_save_blendfile(context, outdir):
     old_use_overwrite = render.use_overwrite
     old_use_placeholder = render.use_placeholder
 
+    # Scenes linked from a library are read-only, so they are left as they are.
+    old_compositor_devices = [(scene, scene.render.compositor_device)
+                              for scene in bpy.data.scenes
+                              if scene.library is None and hasattr(scene.render, 'compositor_device')]
+
     disable_denoiser = False
     if disable_denoiser:
         use_denoising = [layer.cycles.use_denoising
@@ -520,6 +535,11 @@ async def submit_job_save_blendfile(context, outdir):
         # Rescheduling should not overwrite existing frames.
         render.use_overwrite = False
         render.use_placeholder = False
+
+        # GPU compositing needs an OpenGL/Vulkan context, which may not be available
+        # on the compute nodes (Blender crashes there). GPU is the default since Blender 5.
+        for scene, _ in old_compositor_devices:
+            scene.render.compositor_device = 'CPU'
 
         if disable_denoiser:
             for layer in context.scene.view_layers:
@@ -550,6 +570,9 @@ async def submit_job_save_blendfile(context, outdir):
         render.use_file_extension = old_use_file_extension
         render.use_overwrite = old_use_overwrite
         render.use_placeholder = old_use_placeholder
+
+        for scene, device in old_compositor_devices:
+            scene.render.compositor_device = device
 
         if disable_denoiser:
             for denoise, layer in zip(use_denoising, context.scene.view_layers):
@@ -677,7 +700,7 @@ class RAAS_OT_submit_job(
             #scene = context.scene
             prefs = raas_pref.preferences()
 
-            if prefs.cluster_presets[context.scene.raas_cluster_presets_index].is_enabled == False:
+            if raas_pref.require_active_preset(context).is_enabled == False:
                 self.report({'ERROR'}, 'Selected configuration is not active.')
                 context.window_manager.raas_status = "ERROR"
                 context.window_manager.raas_status_txt = "There is an error! Check Info Editor!"
@@ -954,9 +977,8 @@ def update_job_info_preset(context):
     # Access the property group instance
     my_property_group = context.scene.raas_blender_job_info_new
 
-    addon_prefs = raas_pref.preferences()
-    if context.scene.raas_cluster_presets_index > -1 and len(addon_prefs.cluster_presets) > 0:
-        preset = addon_prefs.cluster_presets[context.scene.raas_cluster_presets_index]
+    preset = raas_pref.get_active_preset(context)
+    if preset is not None:
         # Update the property values
         my_property_group.job_remote_dir = preset.working_dir
         my_property_group.cluster_type = preset.cluster_name
@@ -1392,8 +1414,7 @@ async def ListSlurmJobsForCurrentUser(context, token):
         token: Authentication token    
     """
     
-    prefs = raas_pref.preferences()
-    preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+    preset = raas_pref.require_active_preset(bpy.context)
 
     # Setup and execute remote command
     # server = raas_config.GetDAServer(context)
@@ -1431,8 +1452,7 @@ async def ListPBSJobsForCurrentUser(context, token):
         token: Authentication token
     """
 
-    prefs = raas_pref.preferences()
-    preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+    preset = raas_pref.require_active_preset(bpy.context)
     
     # Setup and execute remote command
     # server = raas_config.GetDAServer(context)
@@ -1514,8 +1534,7 @@ class RAAS_OT_ListJobsForCurrentUser(
 async def SubmitJob(context, token):
         #item = context.scene.raas_submitted_job_info_ext_new
 
-        prefs = raas_pref.preferences()
-        preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+        preset = raas_pref.require_active_preset(bpy.context)
 
         # server = raas_config.GetDAServer(context)        
         server = context.scene.raas_config_functions.call_get_da_server(context)
@@ -1536,8 +1555,7 @@ async def CancelJob(context, token):
         idx = context.scene.raas_list_jobs_index 
         item = context.scene.raas_list_jobs[idx]
 
-        prefs = raas_pref.preferences()
-        preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+        preset = raas_pref.require_active_preset(bpy.context)
 
         # server = raas_config.GetDAServer(context)
         server = context.scene.raas_config_functions.call_get_da_server(context)
@@ -1564,8 +1582,7 @@ async def CancelSlurmJob(context, token):
         idx = context.scene.raas_list_jobs_index 
         item = context.scene.raas_list_jobs[idx]
 
-        prefs = raas_pref.preferences()
-        preset = prefs.cluster_presets[bpy.context.scene.raas_cluster_presets_index]
+        preset = raas_pref.require_active_preset(bpy.context)
 
         # server = raas_config.GetDAServer(context)
         server = context.scene.raas_config_functions.call_get_da_server(context)

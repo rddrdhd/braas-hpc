@@ -69,8 +69,7 @@ async def CreateJobTask3Dep(context,
     blender_job_info_new = context.scene.raas_blender_job_info_new
     job_type = blender_job_info_new.job_type
 
-    pref = raas_pref.preferences()
-    preset = pref.cluster_presets[context.scene.raas_cluster_presets_index]    
+    preset = raas_pref.require_active_preset(context)
 
     job = None
     username = preset.raas_da_username
